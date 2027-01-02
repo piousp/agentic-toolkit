@@ -15,14 +15,16 @@ Measurements:
 - Cyclomatic complexity is 1 plus one per `if`, `for`, `async for`, `while`,
   `except` handler, conditional expression, comprehension `for`, comprehension
   `if`, non-wildcard `match` case and each extra operand of a boolean operator.
-  A value over 20 is a `style.cyclomatic` finding of class `A`.
+  A value over the cyclomatic limit (20 by default) is a `style.cyclomatic`
+  finding of class `A`.
 - Nesting depth is the deepest chain of `if`, `for`, `async for`, `while`,
   `try`, `with`, `async with` and `match` statements, with an `elif` chain at
-  the depth of its first `if`. A depth over 4 is a `style.nesting` finding of
-  class `A`.
+  the depth of its first `if`. A depth over the nesting limit (4 by default) is
+  a `style.nesting` finding of class `A`.
 - Function length is the span from the `def` line to the last statement of the
-  function in source lines, blank and comment lines included. A span over 50
-  is a `style.function-length` finding of class `A`.
+  function in source lines, blank and comment lines included. A span over the
+  function-length limit (50 by default) is a `style.function-length` finding
+  of class `A`.
 - Cognitive complexity adds one per `if`, `else if`, `else`, loop, `except`,
   `match`, conditional expression and boolean operator, plus one per enclosing
   nesting level for the structures that nest. Every changed function emits one
@@ -32,20 +34,25 @@ Measurements:
   adds nothing to the metrics of the function that encloses it; a `lambda` is
   an expression of the enclosing function and its body counts into the metrics
   of that function.
-- The three thresholds are the module constants 20, 4 and 50; the `thresholds`
-  argument of the config file is accepted and not read until the config file
-  binds these names.
+- The three thresholds are read from `complexity.cyclomatic`,
+  `complexity.depth` and `complexity.length` of `thresholds`, each falling back
+  on the module constant 20, 4 or 50 when its key is absent.
 - A file that cannot be read as UTF-8 text or does not parse as Python is
   skipped.
 """
 
 import ast
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple, TypedDict, Union
 
 CYCLOMATIC_THRESHOLD: int = 20
 NESTING_THRESHOLD: int = 4
 FUNCTION_LENGTH_THRESHOLD: int = 50
+
+CYCLOMATIC_KEY: str = "complexity.cyclomatic"
+DEPTH_KEY: str = "complexity.depth"
+LENGTH_KEY: str = "complexity.length"
 
 CYCLOMATIC_RULE: str = "style.cyclomatic"
 NESTING_RULE: str = "style.nesting"
@@ -95,18 +102,36 @@ Candidate = TypedDict(
 )
 
 
+@dataclass(frozen=True)
+class Limits:
+    """The three complexity limits one invocation measures against."""
+
+    cyclomatic: int
+    depth: int
+    length: int
+
+
+def _limits(thresholds: Mapping[str, Any]) -> Limits:
+    return Limits(
+        cyclomatic=thresholds.get(CYCLOMATIC_KEY, CYCLOMATIC_THRESHOLD),
+        depth=thresholds.get(DEPTH_KEY, NESTING_THRESHOLD),
+        length=thresholds.get(LENGTH_KEY, FUNCTION_LENGTH_THRESHOLD),
+    )
+
+
 def check_files(
     files: Sequence[FileRow],
     thresholds: Mapping[str, Any],
 ) -> List[Candidate]:
     """Return the findings of the changed functions of every file row."""
+    limits = _limits(thresholds)
     findings: List[Candidate] = []
     for row in files:
-        findings.extend(_file_findings(row))
+        findings.extend(_file_findings(row, limits))
     return findings
 
 
-def _file_findings(row: FileRow) -> List[Candidate]:
+def _file_findings(row: FileRow, limits: Limits) -> List[Candidate]:
     path = str(row["path"])
     changed = {int(line) for line in row.get("changedLines") or ()}
     if not changed:
@@ -124,7 +149,7 @@ def _file_findings(row: FileRow) -> List[Candidate]:
     ]
     findings: List[Candidate] = []
     for node in sorted(functions, key=lambda item: (item.lineno, item.col_offset)):
-        findings.extend(_function_findings(path, node))
+        findings.extend(_function_findings(path, node, limits))
     return findings
 
 
@@ -165,34 +190,34 @@ def _threshold_finding(
     )
 
 
-def _function_findings(path: str, node: FunctionNode) -> List[Candidate]:
+def _function_findings(path: str, node: FunctionNode, limits: Limits) -> List[Candidate]:
     complexity = _cyclomatic(node)
     depth = _nesting(node)
     span = _span(node)
     blocking = [
         _threshold_finding(
             CYCLOMATIC_RULE,
-            CYCLOMATIC_THRESHOLD,
+            limits.cyclomatic,
             path,
             node,
             complexity,
-            f"cyclomatic complexity {complexity} exceeds the threshold {CYCLOMATIC_THRESHOLD}",
+            f"cyclomatic complexity {complexity} exceeds the threshold {limits.cyclomatic}",
         ),
         _threshold_finding(
             NESTING_RULE,
-            NESTING_THRESHOLD,
+            limits.depth,
             path,
             node,
             depth,
-            f"nesting depth {depth} exceeds the threshold {NESTING_THRESHOLD}",
+            f"nesting depth {depth} exceeds the threshold {limits.depth}",
         ),
         _threshold_finding(
             LENGTH_RULE,
-            FUNCTION_LENGTH_THRESHOLD,
+            limits.length,
             path,
             node,
             span,
-            f"the function spans {span} source lines, over the threshold {FUNCTION_LENGTH_THRESHOLD}",
+            f"the function spans {span} source lines, over the threshold {limits.length}",
         ),
     ]
     findings = [finding for finding in blocking if finding is not None]

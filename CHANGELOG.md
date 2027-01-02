@@ -11,6 +11,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Added
 
 - `skills/coding/pablo-coding-style/references/checks.md`, `tests/checks/test_rule_classes.py`: `## Rule classes` classifies every marked `SKILL.md` bullet as `A`, `B` or `C` with the check it maps to, `## Class C review questions` gives each class-C rule its question and required evidence, `## Second opinion` names `skill:decision-delegate` with a floor above 0.5 and an abstention otherwise, and T543 pins the table, the questions, the second opinion and the description dependency.
+- `checks.config.json`, `skills/coding/pablo-coding-style/references/checks.md`: the repository root publishes the twelve-key default threshold document with its closed key set and severity family, and `## Thresholds and defaults` publishes the defaults, the rule names and severities, the per-mutant timeout formula and the mutation break and budget rules.
+- `tests/checks/test_style_config.py`: T545 to T551 pin the published threshold document, the module and adapter default constants, every closed-schema refusal including non-finite numbers, the effective thresholds merge, the config resolution and overrides, the duplication override through a staged synthetic adapter, the `## Checks` gate section and the one-home threshold table.
+- `skills/coding/pablo-coding-style/SKILL.md`: `## Checks` names the check command, the three exit codes, the class A, B and C gate rules and the review-area severity rule.
 
 ### Changed
 
@@ -19,6 +22,9 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-atelier/scripts/atelier_kernel.py`, `skills/coding/pablo-atelier/scripts/atelier_goal.py`, `skills/coding/pablo-atelier/scripts/atelier_machine.py`, `skills/coding/pablo-atelier/scripts/atelier_pr_body.py`, `tests/atelier/test_goal.py`, `tests/atelier/test_pr_body.py`: the refactor cycle puts the plan-heading rules and the projection refusal on one source in `atelier_kernel` and reads goal prose through its `_goal_fences` reader, with tests T1 and T2 pinning the preserved behavior and the single fence predicate.
 - `skills/coding/pablo-coding-style/SKILL.md`: the description states the `skill:decision-delegate` dependency with the summary unchanged.
 - `skills/coding/pablo-coding-style/references/checks.md`, `tests/checks/test_rule_classes.py`: the rule classes section claims the three classes only for the marked bullet rules of `SKILL.md`, and `## Second opinion` takes a label only at the threshold `skill:decision-delegate` sets for the question, above 0.5, both pinned by T543 needles and two mutant rows.
+- `skills/coding/pablo-coding-style/scripts/style_check.py`: the config reader validates the flat closed schema and the `severity.<rule>` family, merges the file over `DEFAULTS`, resolves `--config FILE` else `<root>/checks.config.json` and fails closed with exit 2 naming the offending path or key.
+- `skills/coding/pablo-coding-style/scripts/style_adapter_python.py`, `tests/checks/test_style_adapter_python.py`: the Python adapter reads the three complexity limits from the dotted threshold keys with the module constants as fallbacks, and T538 pins the overrides and the fallback.
+- `skills/coding/pablo-coding-style/references/checks.md`: `## Adapter protocol` reads `thresholds` as the effective defaults overridden by the config file.
 
 ## 2027-01-01
 

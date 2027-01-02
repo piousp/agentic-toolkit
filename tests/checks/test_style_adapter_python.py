@@ -242,18 +242,52 @@ def test_an_untouched_over_threshold_function_emits_no_finding(run, tmp_path):
     assert findings[0]["value"] == 0, str(result)
 
 
-def test_the_thresholds_argument_changes_nothing_while_the_constants_rule(monkeypatch, tmp_path):
-    """checks python adapter T538: a thresholds dict with override keys returns the same findings as an empty one"""
-    source = branch_source(20)
-    defaults = measure(monkeypatch, tmp_path, source)
-    overrides = measure(
-        monkeypatch,
-        tmp_path,
-        source,
-        thresholds={"complexity": {"cyclomatic": 1, "depth": 1, "length": 1}, "cyclomatic": 1},
-    )
+def test_the_dotted_complexity_keys_override_the_module_constants_and_an_absent_key_keeps_its_constant(monkeypatch, tmp_path):
+    """checks python adapter T538: each dotted complexity key sets the limit it names at and over its value while an absent key keeps 20, 4 or 50"""
+    empty = measure(monkeypatch, tmp_path, branch_source(20))
+    assert [(finding["value"], finding["threshold"]) for finding in of_rule(empty, "style.cyclomatic")] == [(21, 20)]
 
-    assert overrides == defaults, (overrides, defaults)
+    cyclomatic = {"complexity.cyclomatic": 5}
+    at_cyclomatic = measure(monkeypatch, tmp_path, branch_source(4), thresholds=cyclomatic)
+    assert of_rule(at_cyclomatic, "style.cyclomatic") == [], at_cyclomatic
+    over_cyclomatic = measure(monkeypatch, tmp_path, branch_source(5), thresholds=cyclomatic)
+    assert [
+        (finding["value"], finding["threshold"])
+        for finding in of_rule(over_cyclomatic, "style.cyclomatic")
+    ] == [(6, 5)], over_cyclomatic
+
+    depth = {"complexity.depth": 2}
+    at_depth = measure(monkeypatch, tmp_path, nested_source(2), thresholds=depth)
+    assert of_rule(at_depth, "style.nesting") == [], at_depth
+    over_depth = measure(monkeypatch, tmp_path, nested_source(3), thresholds=depth)
+    assert [(finding["value"], finding["threshold"]) for finding in of_rule(over_depth, "style.nesting")] == [(3, 2)]
+
+    length = {"complexity.length": 10}
+    at_length = measure(monkeypatch, tmp_path, long_source(10), thresholds=length)
+    assert of_rule(at_length, "style.function-length") == [], at_length
+    over_length = measure(monkeypatch, tmp_path, long_source(11), thresholds=length)
+    assert [
+        (finding["value"], finding["threshold"])
+        for finding in of_rule(over_length, "style.function-length")
+    ] == [(11, 10)], over_length
+
+    absent_depth = measure(monkeypatch, tmp_path, nested_source(5), thresholds={"complexity.cyclomatic": 100})
+    assert [(finding["value"], finding["threshold"]) for finding in of_rule(absent_depth, "style.nesting")] == [(5, 4)]
+    assert of_rule(absent_depth, "style.cyclomatic") == [], absent_depth
+
+    absent_cyclomatic = measure(monkeypatch, tmp_path, branch_source(20), thresholds={"complexity.depth": 100})
+    assert [
+        (finding["value"], finding["threshold"])
+        for finding in of_rule(absent_cyclomatic, "style.cyclomatic")
+    ] == [(21, 20)], absent_cyclomatic
+
+    raised_length = measure(monkeypatch, tmp_path, long_source(51), thresholds={"complexity.length": 100})
+    assert of_rule(raised_length, "style.function-length") == [], raised_length
+    absent_length = measure(monkeypatch, tmp_path, long_source(51), thresholds={"complexity.depth": 100})
+    assert [
+        (finding["value"], finding["threshold"])
+        for finding in of_rule(absent_length, "style.function-length")
+    ] == [(51, 50)], absent_length
 
 
 def test_the_adapter_imports_the_standard_library_only_and_shells_out_to_no_tool():

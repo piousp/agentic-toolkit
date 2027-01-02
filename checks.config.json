@@ -1,0 +1,14 @@
+{
+  "coverage.min": 80,
+  "complexity.cyclomatic": 20,
+  "complexity.depth": 4,
+  "complexity.length": 50,
+  "duplication.max": 5,
+  "mutation.high": 80,
+  "mutation.low": 60,
+  "mutation.break": null,
+  "mutation.timeoutFactor": 1.5,
+  "mutation.timeoutMs": 5000,
+  "mutation.budgetMs": 60000,
+  "mutation.overheadMs": 0
+}
