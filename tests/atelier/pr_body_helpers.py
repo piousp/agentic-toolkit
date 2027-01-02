@@ -101,7 +101,16 @@ def pair_plan(*rows):
         + " \u2192 verify: python3 -m pytest tests/atelier/test_pr_body.py -q"
         for number, (action, covers, seam, _) in enumerate(rows, start=1)
     ]
-    return "# Approved plan\n\n```atelier-steps\n" + "\n".join(lines) + "\n```\n"
+    return (
+        "# Approved plan\n\n"
+        "## PLAN\n\n"
+        "## TECHNICAL\n\n"
+        "### Chosen approach\n\n"
+        "the change follows the approved plan\n\n"
+        "### Decisions\n\n"
+        "- D1: the plan takes one decision\n\n"
+        "```atelier-steps\n" + "\n".join(lines) + "\n```\n"
+    )
 
 
 def pair_goal(*observations):
@@ -120,7 +129,8 @@ def pair_goal(*observations):
         ],
     }
     return (
-        "# Goal: the pull request body names the criteria its own steps cover\n\n"
+        "# Goal\n\n"
+        "Goal: the pull request body names the criteria its own steps cover\n\n"
         "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
     )
 

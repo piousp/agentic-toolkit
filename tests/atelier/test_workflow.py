@@ -234,6 +234,14 @@ def approved_plan(*lines):
         "",
         "## TECHNICAL",
         "",
+        "### Chosen approach",
+        "",
+        "The change follows the steps the plan sealed.",
+        "",
+        "### Decisions",
+        "",
+        "- D1: the plan keeps its steps closed.",
+        "",
         "### Contracts (signatures only, no bodies)",
         "",
         "## Test plan (lines verbatim)",
@@ -5855,16 +5863,12 @@ def test_a_verified_run_closed_by_the_direct_fix_projects_the_repaired_body(run,
     assert text.startswith("## What this change does"), (
         "T309: the body of the repaired run opens with " + repr(text[:80])
     )
-    assert "## Verdict" in text, "T309: the body of the repaired run carries no verdict: " + repr(text)
-    findings = text[text.index("## Findings") : text.index("\n\n## Verdict")]
-    rows = [row for row in findings.split("\n") if row.startswith("- resolved: ") or row.startswith("- pending: ")]
-    assert rows, "T309: the repaired run names no finding: " + repr(findings)
-    assert all(row.startswith("- resolved: ") for row in rows), (
-        "T309: a finding of the repaired run reads pending: " + repr(rows)
-    )
-    assert rows[0] == "- resolved: the fixture finding", (
-        "T309: the findings of the repaired run are " + repr(rows)
-    )
+    assert "## Goal" in text, "T309: the body of the repaired run carries no goal: " + repr(text)
+    assert "## Checks" in text, "T309: the body of the repaired run carries no checks: " + repr(text)
+    for gone in ("## Findings", "## Verdict", "the fixture finding"):
+        assert gone not in text, (
+            "T309: the body of the repaired run carries " + repr(gone) + ": " + repr(text)
+        )
     for digest in (
         hashlib.sha256(read_bytes(str(FIXTURES / "workflow-repair-plan.md"))).hexdigest(),
         hashlib.sha256(read_bytes(staging_path(ctx, "repair", "manifest.json"))).hexdigest(),
@@ -5944,6 +5948,56 @@ def test_init_seals_the_plan_the_request_names_outside_the_run_dir(run, tmp_path
         "T10: the plan named outside the run directory sealed "
         + repr(document["approvedPlanSha256"])
     )
+
+
+def test_init_refuses_a_plan_whose_technical_block_lacks_a_projection_heading_naming_it(run, tmp_path):
+    """atelier workflow T10B: init refuses a plan whose technical block lacks a projection heading naming it"""
+    for label, block in (
+        (
+            "Chosen approach",
+            "### Chosen approach\n\nThe change follows the steps the plan sealed.\n\n",
+        ),
+        ("Decisions", "### Decisions\n\n- D1: the plan keeps its steps closed.\n\n"),
+    ):
+        base = os.path.join(str(tmp_path), label.replace(" ", "-"))
+        os.makedirs(base)
+        plan = approved_plan(
+            plan_step_line(1, covers="SC-1", where="src/example.py", tests="T10")
+        )
+        mutated = plan.decode("utf-8").replace(block, "").encode("utf-8")
+        assert mutated != plan, "T10B: the " + label + " block is absent from the plan"
+        repo, goal_path, request_path, run_dir = plan_staging_request(base, mutated)
+        plan_path = staged_plan(run_dir, mutated)
+        status, output, error = init_plan(run, repo, goal_path, request_path, run_dir, plan_path)
+        assert status == 2, (
+            "T10B: the plan without "
+            + label
+            + " exited "
+            + str(status)
+            + ": "
+            + repr(output)
+            + " "
+            + repr(error)
+        )
+        assert json.loads(output)["error"]["code"] == "TICKET_INVALID", (
+            "T10B: the plan without " + label + " reports " + repr(output)
+        )
+        assert label in output, (
+            "T10B: the refusal of the plan without " + label + " does not name it: " + repr(output)
+        )
+        assert not os.path.exists(os.path.join(run_dir, "run.json")), (
+            "T10B: the plan without " + label + " sealed a run document"
+        )
+
+
+def test_the_repair_and_refactor_plans_keep_their_seal_without_the_projection_headings():
+    """atelier workflow T10C: the repair and refactor plans keep their seal without the projection headings"""
+    for name in ("workflow-repair-plan.md", "workflow-refactor-plan.md"):
+        text = read_bytes(str(FIXTURES / name)).decode("utf-8")
+        validated = machine.validate_plan(text)
+        assert isinstance(validated, machine.Pass), (
+            "T10C: the " + name + " seal refused the plan: " + repr(validated)
+        )
 
 
 def test_init_accepts_the_plan_the_planner_staged(run, tmp_path):
@@ -12074,16 +12128,23 @@ def test_an_end_to_end_run_of_two_repositories_crosses_steps_checks_review_repai
         for name in ("repo-a", "repo-b")
     }
     assert bodies["repo-a"] != bodies["repo-b"], "T55: the two repositories project the same body"
-    assert "SC-1" in bodies["repo-a"] and "SC-2" not in bodies["repo-a"], (
-        "T55: the body of repo-a carries " + repr(bodies["repo-a"])
-    )
-    assert "SC-2" in bodies["repo-b"] and "SC-1" not in bodies["repo-b"], (
-        "T55: the body of repo-b carries " + repr(bodies["repo-b"])
-    )
+    assert (
+        "the step of repo-a opens its own repository" in bodies["repo-a"]
+        and "the step of repo-b opens its own repository" not in bodies["repo-a"]
+    ), "T55: the body of repo-a carries " + repr(bodies["repo-a"])
+    assert (
+        "the step of repo-b opens its own repository" in bodies["repo-b"]
+        and "the step of repo-a opens its own repository" not in bodies["repo-b"]
+    ), "T55: the body of repo-b carries " + repr(bodies["repo-b"])
     for name in ("repo-a", "repo-b"):
-        assert "- resolved: " in bodies[name], (
-            "T55: the body of " + name + " carries no resolved finding: " + repr(bodies[name])
-        )
+        for hidden in ("SC-1", "SC-2", "## Findings", "## Verdict", "- resolved: "):
+            assert hidden not in bodies[name], (
+                "T55: the body of " + name + " carries " + repr(hidden) + ": " + repr(bodies[name])
+            )
+        for heading in ("## What this change does", "## Goal", "## Decisions taken", "## Checks"):
+            assert heading in bodies[name], (
+                "T55: the body of " + name + " carries no " + repr(heading)
+            )
 
     # Each open-pr operation publishes the body its repository projects.
     for operation in PAIR_PUBLICATION_OPERATIONS[2:]:

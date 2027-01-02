@@ -856,6 +856,23 @@ def parse_plan_steps(plan_text: str) -> Union[Pass[Tuple[PlanStep, ...]], Failur
 
 PLAN_REQUIRED_HEADINGS: Tuple[str, ...] = ("## PLAN", "## TECHNICAL")
 
+PLAN_TECHNICAL_HEADING: str = "## TECHNICAL"
+
+PLAN_CHOSEN_APPROACH_NAME: str = "Chosen approach"
+
+PLAN_DECISIONS_NAME: str = "Decisions"
+
+PLAN_MARKDOWN_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+\S")
+
+PLAN_BLOCK_HEADING = re.compile(r"^\s{0,3}#{1,2}\s+\S")
+
+PLAN_BOLD_HEADING = re.compile(r"^\s*(?:[-*]\s+)?\*\*(?!D[0-9])[^*]+\*\*")
+
+PLAN_DECISION_LINE = re.compile(
+    r"^\s*(?:[-*]\s+|[0-9]+[.)]\s+)?(?:\*\*)?D(?P<number>[0-9]+)(?:\*\*)?"
+    r"\s*[:.\u2014]\s*(?:\*\*)?\s*(?P<decision>.+?)\s*$"
+)
+
 PLAN_TEST_ID = re.compile(r"^T[1-9][0-9]*$")
 
 PLAN_TEST_FIELDS: int = 6
@@ -922,6 +939,101 @@ def _check_plan_contracts(plan_text: str, details: List[str]) -> None:
     """Record the absence of the Contracts block of a plan."""
     if not any(PLAN_CONTRACTS_LINE.match(line) for line in plan_text.splitlines()):
         details.append("the plan carries no Contracts block")
+
+
+def _plan_named_heading(name: str) -> re.Pattern:
+    """Return the pattern of a named heading of the plan's technical block."""
+    escaped = re.escape(name)
+    return re.compile(
+        r"^(?:\s{0,3}#{1,6}\s+.*\b"
+        + escaped
+        + r"\b|\s*(?:[-*]\s+)?\*\*\s*"
+        + escaped
+        + r"\b[^*]*\*\*)"
+    )
+
+
+PLAN_CHOSEN_APPROACH_HEADING = _plan_named_heading(PLAN_CHOSEN_APPROACH_NAME)
+
+PLAN_DECISIONS_HEADING = _plan_named_heading(PLAN_DECISIONS_NAME)
+
+
+def _plan_technical_lines(plan_text: str) -> Tuple[str, ...]:
+    """Return the lines of the plan's `## TECHNICAL` block, empty when it carries none."""
+    lines = plan_text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.rstrip() == PLAN_TECHNICAL_HEADING:
+            start = index + 1
+            break
+    if start is None:
+        return ()
+    block: List[str] = []
+    for line in lines[start:]:
+        if PLAN_BLOCK_HEADING.match(line):
+            break
+        block.append(line)
+    return tuple(block)
+
+
+def _plan_heading_match(line: str, pattern: re.Pattern) -> Optional[re.Match]:
+    """Return the match of one named plan heading line, or None."""
+    return pattern.match(line)
+
+
+def _plan_section_lines(lines: Sequence[str], pattern: re.Pattern) -> Tuple[str, ...]:
+    """Return the lines under the first named heading of a plan block."""
+    start = None
+    opening: List[str] = []
+    for index, line in enumerate(lines):
+        matched = _plan_heading_match(line, pattern)
+        if matched is None:
+            continue
+        start = index + 1
+        tail = line[matched.end() :].strip()
+        opening = [tail.lstrip(":").strip()] if tail.lstrip(":").strip() else []
+        break
+    if start is None:
+        return ()
+    section = list(opening)
+    for line in lines[start:]:
+        if PLAN_MARKDOWN_HEADING.match(line) or PLAN_BOLD_HEADING.match(line):
+            break
+        section.append(line)
+    return tuple(section)
+
+
+def plan_chosen_approach(plan_text: str) -> Optional[str]:
+    """Return the prose under the `Chosen approach` heading of a plan, or None when it carries none."""
+    block = _plan_technical_lines(plan_text)
+    lines = _plan_section_lines(block, PLAN_CHOSEN_APPROACH_HEADING)
+    prose = " ".join(line.strip() for line in lines if line.strip() != "")
+    return prose if prose != "" else None
+
+
+def plan_decisions(plan_text: str) -> Tuple[str, ...]:
+    """Return every decision sentence of the `Decisions` block of a plan, in the order it declares them."""
+    block = _plan_technical_lines(plan_text)
+    lines = _plan_section_lines(block, PLAN_DECISIONS_HEADING)
+    decisions: List[str] = []
+    for line in lines:
+        matched = PLAN_DECISION_LINE.match(line)
+        if matched is not None:
+            decisions.append(matched.group("decision"))
+    return tuple(decisions)
+
+
+def plan_projection_heading_defects(plan_text: str) -> Tuple[str, ...]:
+    """Return the defects of the plan's technical block the pull request body projection needs."""
+    block = _plan_technical_lines(plan_text)
+    details: List[str] = []
+    for name, pattern in (
+        (PLAN_CHOSEN_APPROACH_NAME, PLAN_CHOSEN_APPROACH_HEADING),
+        (PLAN_DECISIONS_NAME, PLAN_DECISIONS_HEADING),
+    ):
+        if not any(_plan_heading_match(line, pattern) for line in block):
+            details.append("the plan carries no " + name + " heading")
+    return tuple(details)
 
 
 def validate_plan(plan_text: str) -> Union[Pass[PlanDocument], Failure]:

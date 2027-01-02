@@ -8,6 +8,14 @@ The approved plan text is the one the run binds by the sha256 of its bytes.
 
 ## TECHNICAL
 
+### Chosen approach
+
+The kernel validates the plan before the run seals its steps.
+
+### Decisions
+
+- D1: the kernel keeps the step grammar and the test rows closed.
+
 ### Contracts (signatures only, no bodies)
 
 The step publishes no signature of its own.

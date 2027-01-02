@@ -121,6 +121,7 @@ from atelier_kernel import (
     parse_certificate,
     parse_goal,
     parse_run_request,
+    plan_projection_heading_defects,
     recheck_objective,
     parse_ticket_check,
     repositories,
@@ -1642,6 +1643,9 @@ def command_init(
     )
     if isinstance(parsed, Failure):
         return refuse(parsed.code, parsed.detail)
+    missing = plan_projection_heading_defects(plan_text.value)
+    if missing:
+        return refuse("TICKET_INVALID", "; ".join(missing))
     manifest = json.loads(request_text.value)
     if "resolvedFindings" in manifest:
         return refuse(

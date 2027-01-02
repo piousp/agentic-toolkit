@@ -168,15 +168,16 @@ def test_the_golden_body_of_the_one_repository_ledger_keeps_its_steps_findings_a
     text = written.decode("utf-8")
     for needle in (
         "## What this change does",
-        "- step 1: project the verified ledger into a bounded body \u2014 covers R10",
-        "- step 2: review the whole plan once and repair it inside the same round \u2014 covers R11",
-        "## Success criteria\n\nnone",
-        "## Findings",
-        "- resolved: the fixture finding",
-        "## Verdict",
-        "The run verified the change: the sealed review closed PASS and its gate is clean.",
+        "- project the verified ledger into a bounded body",
+        "- review the whole plan once and repair it inside the same round",
+        "## Goal",
+        "a verified ledger becomes the body of its pull request",
+        "## Checks",
+        "- python3 -m pytest tests/atelier/test\\_pr\\_body.py -q \u2014 advanced",
     ):
         assert needle in text, "T61: the body omits " + repr(needle)
+    for gone in ("## Success criteria", "## Findings", "## Verdict"):
+        assert gone not in text, "T61: the body carries " + repr(gone)
     assert "SC-1" not in text and "SC-2" not in text, (
         "T54: the golden body names a criterion no step covers: " + repr(text)
     )
@@ -507,7 +508,7 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
     assert pr_body.ELIDED_STREAM in change, (
         "T65: the stream inside the change section is not marked"
     )
-    BUDGETS = {"steps": 8192, "criteria": 8192, "findings": 4096, "verdict": 1024}
+    BUDGETS = {"steps": 8192, "goal": 8192, "decisions": 4096, "checks": 1024}
     assert dict(pr_body.SECTION_BUDGETS) == BUDGETS, (
         "T65: the documented budgets are " + repr(dict(pr_body.SECTION_BUDGETS))
     )
@@ -516,8 +517,8 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
     )
     blocks = (
         ("steps", change),
-        ("criteria", section_of(text, "Success criteria")),
-        ("verdict", section_of(text, "Verdict")),
+        ("goal", section_of(text, "Goal")),
+        ("checks", section_of(text, "Checks")),
     )
     for name, block in blocks:
         assert len(block.encode("utf-8")) <= BUDGETS[name], (
@@ -526,11 +527,11 @@ def test_every_cut_respects_its_budget_and_marks_the_elision(run, tmp_path):
     assert len(text.encode("utf-8")) <= pr_body.PR_BODY_MAX_BYTES, (
         "T65: the body is " + str(len(text.encode("utf-8")))
     )
-    assert "The run verified the change" in text, "T65: the cut lost the verdict"
+    assert "advanced" in text, "T65: the cut lost the check row"
     greedy = ledger_of_steps(*[("a" * 3000, "SC-1", "S1")] * 20)
     run_dir = open_run(greedy, str(tmp_path / "huge"))
     try:
-        pr_body.SECTION_BUDGETS["verdict"] = 1
+        pr_body.SECTION_BUDGETS["checks"] = 1
         assert False, "T65: the budget table accepts an assignment"
     except TypeError:
         pass
@@ -562,12 +563,12 @@ def test_a_long_list_declares_what_it_elides(run, tmp_path):
     )
     assert " item(s) elided]\u2026" in block, "T66: the elided list names no count"
     assert " 1 item(s) elided]\u2026" not in block, "T66: the elided list names a count of one"
-    rows = [row for row in block.split("\n") if row.startswith("- step ")]
+    rows = [row for row in block.split("\n") if row.startswith("- ")]
     assert len(rows) >= 2, "T66: the elided list keeps " + str(len(rows)) + " row(s)"
-    assert rows[0].startswith("- step 1: run the step 1 "), (
+    assert rows[0].startswith("- run the step 1 "), (
         "T66: the elided list starts with " + repr(rows[0][:60])
     )
-    assert rows[-1].startswith("- step 40: run the step 40 "), (
+    assert rows[-1].startswith("- run the step 40 "), (
         "T66: the elided list ends with " + repr(rows[-1][:60])
     )
     kept = len(rows)
@@ -594,7 +595,8 @@ def test_a_long_list_declares_what_it_elides(run, tmp_path):
     )
     small = pr_body.build_pr_body(bundle(open_run(ledger(), str(tmp_path / "small"))))
     assert isinstance(small, pr_body.Pass), "T66: the small fixture was refused: " + repr(small)
-    assert section_of(small.value.text, "What this change does").count("- step ") == 2, (
+    small_change = section_of(small.value.text, "What this change does")
+    assert len([row for row in small_change.split("\n") if row.startswith("- ")]) == 2, (
         "T66: the small fixture loses a step"
     )
 
@@ -876,7 +878,7 @@ def test_a_step_action_that_opens_a_markdown_block_is_escaped(run, tmp_path):
     for index, action in enumerate(("- dash", "# hash", "+ plus", "> quote")):
         document = ledger_of_steps((action, "SC-1", "S1"), ("do the next step", "SC-2", "S2"))
         text = body_of(open_run(document, str(tmp_path / ("action-" + str(index)))), "T72")
-        assert "- step 1: " + chr(92) + action + " \u2014 covers SC-1" in text, (
+        assert "- " + chr(92) + action in text, (
             "T72: the step action " + repr(action) + " is not escaped"
         )
         assert not any(row.startswith(action) for row in text.split("\n")), (
@@ -899,8 +901,8 @@ def test_a_step_section_over_its_budget_is_cut_inside_the_budget(run, tmp_path):
     )
     assert "items=8" in change, "T74: the change section does not declare items=8"
     assert " item(s) elided]\u2026" in change, "T74: the change section elides no row"
-    assert "- step 8: do the step 8 " in change, "T74: the cut lost its final row"
-    assert "## Verdict" in text, "T74: the cut lost the verdict section"
+    assert "- do the step 8 " in change, "T74: the cut lost its final row"
+    assert "## Checks" in text, "T74: the cut lost the checks section"
 
 
 def test_the_body_target_is_the_sealed_open_pr_body_file_and_nothing_else(run, tmp_path):
@@ -953,7 +955,7 @@ def test_a_ledger_whose_sealed_request_carries_no_step_renders_instead_of_raisin
     text = built.value.text
     assert "## What this change does" in text, "T76: the body carries " + repr(text)
     assert "- step " not in text, "T76: the body names a step the ledger does not carry"
-    assert "## Verdict" in text, "T76: the body carries " + repr(text)
+    assert "## Checks" in text, "T76: the body carries " + repr(text)
 
 
 def test_credential_and_residue_patterns_keep_ordinary_words_whole(run, tmp_path):
@@ -967,8 +969,8 @@ def test_credential_and_residue_patterns_keep_ordinary_words_whole(run, tmp_path
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "ordinary-words"))))
     assert isinstance(built, pr_body.Pass), "T77: an ordinary word was refused: " + repr(built)
     text = built.value.text
-    assert "- step 1: the task-list renders" in text, "T77: the body carries " + repr(text)
-    assert "- step 2: the " + compound + " runs" in text, "T77: the body carries " + repr(text)
+    assert "- the task-list renders" in text, "T77: the body carries " + repr(text)
+    assert "- the " + compound + " runs" in text, "T77: the body carries " + repr(text)
     assert "the check leaves the bearer token alone" in text, "T77: the body carries " + repr(text)
     assert "redacted:credential" not in text, "T77: an ordinary word was redacted: " + repr(text)
     assert pr_body.residue_of(text) is None, (
@@ -1145,7 +1147,7 @@ def test_the_elision_marks_are_pinned_as_literals(run, tmp_path):
     assert isinstance(built, pr_body.Pass), "T82: the ledger was refused: " + repr(built)
     change = section_of(built.value.text, "What this change does")
     assert "\u2026[elided]\u2026" in change, "T82: the change section carries " + repr(change[:200])
-    rows = [row for row in change.split("\n") if row.startswith("- step ")]
+    rows = [row for row in change.split("\n") if row.startswith("- ")]
     markers = [row for row in change.split("\n") if row.startswith("\u2026[")]
     assert markers == ["\u2026[" + str(8 - len(rows)) + " item(s) elided]\u2026"], (
         "T82: the change section carries " + repr(markers)
@@ -1178,10 +1180,11 @@ def test_inline_markdown_specials_are_escaped(run, tmp_path):
     document = ledger_of_steps(("*em* [x](y) <z> and `tick`", "SC-1", "S1"))
     built = pr_body.build_pr_body(bundle(open_run(document, str(tmp_path / "specials"))))
     assert isinstance(built, pr_body.Pass), "T85: the ledger was refused: " + repr(built)
-    rows = [row for row in built.value.text.split("\n") if row.startswith("- step 1: ")]
-    assert len(rows) == 1, "T85: the body carries " + repr(built.value.text)
+    change = section_of(built.value.text, "What this change does")
+    rows = [row for row in change.split("\n") if row.startswith("- ")]
+    assert len(rows) == 1, "T85: the change section carries " + repr(change)
     assert rows[0] == (
-        "- step 1: \\*em\\* \\[x\\](y) \\<z\\> and \\`tick\\` \u2014 covers SC-1"
+        "- \\*em\\* \\[x\\](y) \\<z\\> and \\`tick\\`"
     ), "T85: the step row is " + repr(rows)
     assert "<z>" not in built.value.text, "T85: the body carries " + repr(built.value.text)
 
@@ -1634,14 +1637,15 @@ def test_the_published_body_names_every_step_of_the_plan(run, tmp_path):
     )
     steps = document["request"]["steps"]
     assert len(steps) == 2, "T192: the sealed plan carries " + str(len(steps)) + " step(s)"
-    for number, covers in ((1, "R10"), (2, "R11")):
-        named = "- step " + str(number) + ": "
-        assert named in text, "T192: the plan section of the body omits " + repr(named)
-        assert named in text and " covers " + covers in text, (
-            "T192: the body omits the criterion " + repr(covers) + " in " + repr(text)
-        )
-    for section in ("## What this change does", "## Success criteria", "## Findings", "## Verdict"):
+    for action in (
+        "- project the verified ledger into a bounded body",
+        "- review the whole plan once and repair it inside the same round",
+    ):
+        assert action in text, "T192: the body omits the step " + repr(action)
+    for section in ("## What this change does", "## Goal", "## Checks"):
         assert section in text, "T192: the body omits the section " + repr(section)
+    for gone in ("## Success criteria", "## Findings", "## Verdict"):
+        assert gone not in text, "T192: the body carries " + repr(gone)
     assert "# atelier run" not in text, "T192: the body carries a run title: " + repr(text[:80])
 
 
@@ -1754,7 +1758,7 @@ def test_the_ledger_of_a_committed_direct_fix_projects_over_a_registered_head_pa
     assert text.startswith("## What this change does"), (
         "T310: the body opens with " + repr(text[:80])
     )
-    assert "## Verdict" in text, "T310: the body carries no verdict: " + repr(text)
+    assert "## Checks" in text, "T310: the body carries no checks: " + repr(text)
 
 
 def test_a_registered_head_that_is_not_the_commit_of_the_sealed_fix_is_refused(run, tmp_path):
@@ -1811,20 +1815,27 @@ def test_the_step_section_names_the_derived_step_and_no_ticket_prose(run, tmp_pa
     """atelier pr body T44: the body names the derived steps of the plan and no ticket prose"""
     text = body_of(open_run(ledger(), str(tmp_path / "derived-steps")), "T44")
     change = section_of(text, "What this change does")
-    assert "## Findings" in text, "T44: the body carries " + repr(text)
-    assert "- step 1: project the verified ledger into a bounded body \u2014 covers R10" in change, (
+    assert "## Goal" in text, "T44: the body carries " + repr(text)
+    assert "- project the verified ledger into a bounded body" in change, (
         "T44: the change section carries " + repr(change)
     )
     assert (
-        "- step 2: review the whole plan once and repair it inside the same round \u2014 covers R11"
-        in change
+        "- review the whole plan once and repair it inside the same round" in change
     ), "T44: the change section carries " + repr(change)
+    assert "covers" not in change and "step 1" not in change, (
+        "T44: the change section carries the run step: " + repr(change)
+    )
     for prose in ("ticket:", "ticket id:", "ticket title:", "ticket objective:"):
         assert prose not in text, "T44: the body carries " + repr(prose)
 
 
-def plan_of(*rows):
-    """Return an approved plan whose steps declare the given action, covers and seam, one per row."""
+def plan_of(*rows, approach=None, decisions=None):
+    """Return an approved plan whose steps declare the given action, covers and seam, one per row.
+
+    `approach` adds the `Chosen approach` heading and its prose, and `decisions`
+    adds the `Decisions` heading with one `D<n>` line per sentence; None leaves
+    the technical block out.
+    """
     lines = [
         str(number)
         + ". "
@@ -1840,13 +1851,31 @@ def plan_of(*rows):
         + " \u2192 verify: python3 -m pytest tests/atelier/test_pr_body.py -q"
         for number, (action, covers, seam) in enumerate(rows, start=1)
     ]
-    return "# Approved plan\n\n```atelier-steps\n" + "\n".join(lines) + "\n```\n"
+    parts = ["# Approved plan", ""]
+    if approach is not None or decisions is not None:
+        parts.extend(("## PLAN", "", "## TECHNICAL", ""))
+    if approach is not None:
+        parts.extend(("### Chosen approach", "", approach, ""))
+    if decisions is not None:
+        parts.extend(("### Decisions", ""))
+        parts.extend(
+            "- D" + str(number) + ": " + decision
+            for number, decision in enumerate(decisions, start=1)
+        )
+        if decisions:
+            parts.append("")
+    parts.extend(("```atelier-steps", *lines, "```"))
+    return "\n".join(parts) + "\n"
 
 
-def ledger_of_steps(*rows):
+def ledger_of_steps(*rows, approach=None, decisions=None, observations=None):
     """Return the fixture ledger whose approved plan declares one step per given row."""
     document = ledger()
-    document["approvedPlanText"] = plan_of(*rows)
+    document["approvedPlanText"] = plan_of(
+        *rows, approach=approach, decisions=decisions
+    )
+    if observations is not None:
+        document["goalText"] = goal_of(*observations)
     declared = document["request"]["steps"]
     document["request"]["steps"] = [
         copy_document(declared[min(number, len(declared)) - 1])
@@ -1879,12 +1908,15 @@ def test_the_body_names_each_step_action_and_the_requirement_it_covers(run, tmp_
     text = body_of(open_run(document, str(tmp_path / "three-steps")), "T23")
     assert "## What this change does" in text, "T23: the body carries " + repr(text[:400])
     what = section_of(text, "What this change does")
-    rows = [row for row in what.split("\n") if row.startswith("- step ")]
+    rows = [row for row in what.split("\n") if row.startswith("- ")]
     assert rows == [
-        "- step 1: seal the plan in a staging path \u2014 covers SC-1",
-        "- step 2: print the run state beside every write \u2014 covers SC-2",
-        "- step 3: fold the repair surface into one command \u2014 covers SC-1",
+        "- seal the plan in a staging path",
+        "- print the run state beside every write",
+        "- fold the repair surface into one command",
     ], "T23: the step rows are " + repr(rows)
+    assert "step " not in what and "covers" not in what, (
+        "T23: the change section carries the run step: " + repr(what)
+    )
 
 
 def test_the_body_carries_no_hash_receipt_argv_revision_or_seat_decision(run, tmp_path):
@@ -1930,7 +1962,12 @@ def goal_of(*observations):
         ],
     }
     return (
-        "# Goal: the pull request body names the criteria the change covers\n\n"
+        "# Goal\n\n"
+        "Goal: the pull request body names the criteria the change covers\n\n"
+        "Original prompt: the ticket text\n\n"
+        "Decisions:\n- none\n\n"
+        "Assumptions:\n- none\n\n"
+        "Unverified:\n- none\n\n"
         "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
     )
 
@@ -1949,20 +1986,27 @@ def test_the_body_names_every_success_criterion_with_the_steps_that_cover_it(run
     )
     resealed(document)
     text = body_of(open_run(document, str(tmp_path / "criteria")), "T24")
-    assert "## Success criteria" in text, "T24: the body carries " + repr(text[:400])
-    criteria = section_of(text, "Success criteria")
-    rows = [row for row in criteria.split("\n") if row.startswith("- SC-")]
+    assert "## Goal" in text, "T24: the body carries " + repr(text[:400])
+    criteria = section_of(text, "Goal")
+    assert "the pull request body names the criteria the change covers" in criteria, (
+        "T24: the goal section carries no goal sentence: " + repr(criteria)
+    )
+    rows = [row for row in criteria.split("\n") if row.startswith("- ")]
     assert rows == [
-        "- SC-1: the plan reaches the run by the sealed staging path \u2014 steps: 1, 3",
-        "- SC-2: every write prints the state it keeps \u2014 steps: 2",
+        "- the plan reaches the run by the sealed staging path",
+        "- every write prints the state it keeps",
     ], "T24: the criterion rows are " + repr(rows)
-    assert "SC-3" not in criteria, (
+    assert "SC-" not in criteria and "steps:" not in criteria, (
+        "T24: the goal section carries a criterion id or its steps: " + repr(criteria)
+    )
+    assert "one repair surface answers both blocked rounds" not in criteria, (
         "T24: a criterion no step covers stays in the body: " + repr(criteria)
     )
+    assert "## Success criteria" not in text, "T24: the body carries the old criteria heading"
 
 
-def test_the_body_lists_the_resolved_and_pending_findings_by_title(run, tmp_path):
-    """atelier pr body T26: the body lists resolved and pending findings by title"""
+def test_the_body_leaves_the_findings_the_verdict_and_the_gate_out(run, tmp_path):
+    """atelier pr body T26: the body leaves the findings, the verdict and the gate out"""
     document = ledger()
     document["review"]["gate"] = "blocked"
     document["review"]["verdict"] = "NEEDS WORK"
@@ -1987,25 +2031,17 @@ def test_the_body_lists_the_resolved_and_pending_findings_by_title(run, tmp_path
         }
     ]
     text = body_of(open_run(document, str(tmp_path / "findings")), "T26")
-    assert "## Findings" in text, "T26: the body carries no findings section: " + repr(text)
-    findings = section_of(text, "Findings")
-    rows = [
-        row
-        for row in findings.split("\n")
-        if row.startswith("- resolved: ") or row.startswith("- pending: ")
-    ]
-    assert rows == [
-        "- resolved: the repaired finding",
-        "- pending: the pending finding",
-    ], "T26: the finding rows are " + repr(rows)
-    clean = ledger()
-    clean["review"]["confirms"] = []
-    clean["review"]["findings"] = []
-    text = body_of(open_run(clean, str(tmp_path / "clean")), "T26")
-    assert "## Findings" not in text, "T26: a clean review carries " + repr(text)
-    assert "- resolved: " not in text and "- pending: " not in text, (
-        "T26: a clean review names a finding: " + repr(text)
-    )
+    for gone in ("## Findings", "## Verdict"):
+        assert gone not in text, "T26: the body carries " + repr(gone) + ": " + repr(text)
+    for hidden in (
+        "the repaired finding",
+        "the pending finding",
+        "NEEDS WORK",
+        "blocked",
+        "- resolved: ",
+        "- pending: ",
+    ):
+        assert hidden not in text, "T26: the body carries " + repr(hidden) + ": " + repr(text)
 
 
 def test_the_residue_and_the_forbidden_scan_share_one_token_scan():
@@ -2067,17 +2103,14 @@ def test_the_words_of_the_plan_the_goal_and_the_findings_never_refuse_the_body(t
     document["review"]["confirms"][0]["title"] = "the finding asks for the decision of a receipt"
     resealed(document)
     text = body_of(open_run(document, str(tmp_path / "prose")), "T314")
-    assert (
-        "- step 1: record the decision of the round beside the plan it repairs \u2014 covers SC-1"
-        in text
-    ), "T314: the change section carries " + repr(text)
-    assert (
-        "- SC-1: the step prints the argv, the receipt and the revision of the run it describes"
-        " \u2014 steps: 1"
-    ) in text, "T314: the criteria section carries " + repr(text)
-    assert "- resolved: the finding asks for the decision of a receipt" in text, (
-        "T314: the findings section carries " + repr(text)
+    assert "- record the decision of the round beside the plan it repairs" in text, (
+        "T314: the change section carries " + repr(text)
     )
+    assert (
+        "- the step prints the argv, the receipt and the revision of the run it describes"
+        in text
+    ), "T314: the goal section carries " + repr(text)
+    assert "## Findings" not in text, "T314: the body carries the old findings heading"
     for word in ("decision", "argv", "receipt", "revision"):
         assert word in text.lower(), "T314: the body carries no " + repr(word) + " in " + repr(text)
 
@@ -2156,18 +2189,17 @@ def test_the_body_of_one_repository_names_only_the_steps_of_that_repository(run,
     for name, own, foreign in (
         (
             "repo-a",
-            "- step 1: project the verified ledger into a bounded body \u2014 covers R10",
-            "- step 2: review the whole plan once and repair it inside the same round",
+            "- project the verified ledger into a bounded body",
+            "- review the whole plan once and repair it inside the same round",
         ),
         (
             "repo-b",
-            "- step 2: review the whole plan once and repair it inside the same round"
-            " \u2014 covers R11",
-            "- step 1: project the verified ledger into a bounded body",
+            "- review the whole plan once and repair it inside the same round",
+            "- project the verified ledger into a bounded body",
         ),
     ):
         change = section_of(texts[name], "What this change does")
-        rows = [row for row in change.split("\n") if row.startswith("- step ")]
+        rows = [row for row in change.split("\n") if row.startswith("- ")]
         assert rows == [own], "T47: the body of " + name + " carries " + repr(rows)
         assert foreign not in texts[name], (
             "T47: the body of " + name + " names the step of another repository: " + repr(texts[name])
@@ -2195,23 +2227,25 @@ def test_the_criteria_of_one_body_are_the_criteria_its_own_steps_cover_or_none(r
     for name, own, foreign in (
         (
             "repo-a",
-            "- SC-1: the verified ledger projects into a bounded pull request body"
-            " \u2014 steps: 1",
-            "- SC-2",
+            "- the verified ledger projects into a bounded pull request body",
+            "every section of the body stays inside its byte budget",
         ),
         (
             "repo-b",
-            "- SC-2: every section of the body stays inside its byte budget \u2014 steps: 2",
-            "- SC-1",
+            "- every section of the body stays inside its byte budget",
+            "the verified ledger projects into a bounded pull request body",
         ),
     ):
         built = pr_body.build_pr_body(bundle(run_dir, name))
         assert isinstance(built, pr_body.Pass), "T48: " + name + " was refused: " + repr(built)
-        criteria = section_of(built.value.text, "Success criteria")
-        rows = [row for row in criteria.split("\n") if row.startswith("- SC-")]
+        criteria = section_of(built.value.text, "Goal")
+        rows = [row for row in criteria.split("\n") if row.startswith("- ")]
         assert rows == [own], "T48: the body of " + name + " carries " + repr(rows)
         assert foreign not in criteria, (
             "T48: the body of " + name + " names a criterion of another repository: " + repr(criteria)
+        )
+        assert "SC-" not in criteria and "steps:" not in criteria, (
+            "T48: the body of " + name + " carries a criterion id or its steps: " + repr(criteria)
         )
     uncovered = pr_body.build_pr_body(
         bundle(open_run(ledger(), str(tmp_path / "uncovered")))
@@ -2219,13 +2253,17 @@ def test_the_criteria_of_one_body_are_the_criteria_its_own_steps_cover_or_none(r
     assert isinstance(uncovered, pr_body.Pass), (
         "T48: the ledger whose steps cover no criterion was refused: " + repr(uncovered)
     )
-    assert section_of(uncovered.value.text, "Success criteria") == (
-        "## Success criteria\n\nnone"
-    ), "T48: the criteria of an uncovered goal are " + repr(uncovered.value.text)
+    criteria = section_of(uncovered.value.text, "Goal")
+    assert [row for row in criteria.split("\n") if row.startswith("- ")] == [], (
+        "T48: an uncovered goal carries criterion rows: " + repr(criteria)
+    )
+    assert "a verified ledger becomes the body of its pull request" in criteria, (
+        "T48: an uncovered goal carries no goal sentence: " + repr(criteria)
+    )
 
 
-def test_the_findings_of_one_body_are_the_findings_of_its_own_repository(run, tmp_path):
-    """atelier pr body T49: the findings of one body are the findings of its own repository"""
+def test_the_findings_of_one_repository_never_enter_either_body(run, tmp_path):
+    """atelier pr body T49: the findings of one repository never enter either body"""
     document = pair_ledger()
     document["review"]["confirms"] = [
         {
@@ -2248,64 +2286,42 @@ def test_the_findings_of_one_body_are_the_findings_of_its_own_repository(run, tm
         }
     ]
     run_dir = open_run(document, str(tmp_path / "findings"))
-    for name, own, foreign in (
-        (
-            "repo-a",
-            "- resolved: the resolved finding of repo-a",
-            "the pending finding of repo-b",
-        ),
-        (
-            "repo-b",
-            "- pending: the pending finding of repo-b",
-            "the resolved finding of repo-a",
-        ),
-    ):
+    for name in ("repo-a", "repo-b"):
         built = pr_body.build_pr_body(bundle(run_dir, name))
         assert isinstance(built, pr_body.Pass), "T49: " + name + " was refused: " + repr(built)
-        findings = section_of(built.value.text, "Findings")
-        rows = [
-            row
-            for row in findings.split("\n")
-            if row.startswith("- resolved: ") or row.startswith("- pending: ")
-        ]
-        assert rows == [own], "T49: the body of " + name + " carries " + repr(rows)
-        assert foreign not in built.value.text, (
-            "T49: the body of " + name + " names a finding of another repository"
-        )
-    quiet = pair_ledger()
-    quiet["review"]["confirms"] = []
-    quiet["review"]["findings"] = []
-    clean = open_run(quiet, str(tmp_path / "quiet"))
-    for name in ("repo-a", "repo-b"):
-        built = pr_body.build_pr_body(bundle(clean, name))
-        assert isinstance(built, pr_body.Pass), "T49: " + name + " was refused: " + repr(built)
         assert "## Findings" not in built.value.text, (
-            "T49: the body of " + name + " carries a findings section with no finding"
+            "T49: the body of " + name + " carries a findings section"
         )
+        for title in ("the resolved finding of repo-a", "the pending finding of repo-b"):
+            assert title not in built.value.text, (
+                "T49: the body of " + name + " names " + repr(title)
+            )
 
 
-def test_the_verdict_of_one_body_is_the_verdict_and_gate_of_its_own_target(run, tmp_path):
-    """atelier pr body T50: the verdict of one body is the verdict and gate of its own target"""
+def test_the_verdict_and_gate_of_one_repository_never_enter_either_body(run, tmp_path):
+    """atelier pr body T50: the verdict and gate of one repository never enter either body"""
     document = pair_ledger(verdicts=(("PASS", "clean"), ("BLOCK", "blocked")))
     assert document["review"]["gate"] == "blocked", (
         "T50: the aggregate of the fixture is " + repr(document["review"]["gate"])
     )
     run_dir = open_run(document, str(tmp_path / "verdicts"))
-    for name, own in (
-        ("repo-a", "The run verified the change: the sealed review closed PASS and its gate is clean."),
-        (
-            "repo-b",
-            "The run verified the change: the sealed review closed BLOCK and its gate is blocked.",
-        ),
-    ):
+    for name in ("repo-a", "repo-b"):
         built = pr_body.build_pr_body(bundle(run_dir, name))
         assert isinstance(built, pr_body.Pass), "T50: " + name + " was refused: " + repr(built)
-        verdict = section_of(built.value.text, "Verdict")
-        assert own in verdict, "T50: the verdict of " + name + " is " + repr(verdict)
+        assert "## Verdict" not in built.value.text, (
+            "T50: the body of " + name + " carries a verdict section"
+        )
+        for token in ("PASS", "BLOCK", "clean", "blocked"):
+            assert token not in built.value.text, (
+                "T50: the body of " + name + " carries " + repr(token)
+            )
+        assert "## Checks" in built.value.text, (
+            "T50: the body of " + name + " carries no checks section"
+        )
 
 
-def test_a_body_that_carries_a_step_or_a_finding_of_another_repository_is_refused(run, tmp_path):
-    """atelier pr body T51: a body that carries a step or a finding of another repository is refused"""
+def test_a_body_that_carries_a_step_of_another_repository_is_refused(run, tmp_path):
+    """atelier pr body T51: a body that carries a step of another repository is refused"""
     document = pair_ledger()
     document["review"]["findings"] = [
         {
@@ -2324,20 +2340,24 @@ def test_a_body_that_carries_a_step_or_a_finding_of_another_repository_is_refuse
     )
     written = read_bytes(os.path.join(run_dir, "pr-body-a.md")).decode("utf-8")
     evidence = bundle(run_dir, "repo-a")
-    foreign_step = "- step 2: review the whole plan once and repair it inside the same round"
-    foreign_finding = "- pending: the pending finding of repo-b"
+    foreign_step = "- review the whole plan once and repair it inside the same round"
     assert foreign_step not in written, "T51: the body of repo-a names the step of repo-b"
-    assert foreign_finding not in written, "T51: the body of repo-a names the finding of repo-b"
-    for row, heading in ((foreign_step, "## What this change does"), (foreign_finding, "## Findings")):
-        tampered = written.replace(heading + "\n\n", heading + "\n\n" + row + "\n", 1)
-        assert tampered != written, "T51: the body of repo-a carries no " + repr(heading)
-        refused = pr_body.verify_pr_body(evidence, tampered.encode("utf-8"))
-        assert isinstance(refused, pr_body.Failure), (
-            "T51: a body carrying " + repr(row) + " was accepted: " + repr(refused)
-        )
-        assert refused.code == "WORKSPACE_MISMATCH", (
-            "T51: a body carrying " + repr(row) + " reports " + repr(refused)
-        )
+    assert "the pending finding of repo-b" not in written, (
+        "T51: the body of repo-a names the finding of repo-b"
+    )
+    tampered = written.replace(
+        "## What this change does\n\n",
+        "## What this change does\n\n" + foreign_step + "\n",
+        1,
+    )
+    assert tampered != written, "T51: the body of repo-a carries no change heading"
+    refused = pr_body.verify_pr_body(evidence, tampered.encode("utf-8"))
+    assert isinstance(refused, pr_body.Failure), (
+        "T51: a body carrying " + repr(foreign_step) + " was accepted: " + repr(refused)
+    )
+    assert refused.code == "WORKSPACE_MISMATCH", (
+        "T51: a body carrying " + repr(foreign_step) + " reports " + repr(refused)
+    )
     other = pr_body.verify_pr_body(
         evidence, read_bytes(os.path.join(run_dir, "pr-body-b.md"))
     )
@@ -2347,6 +2367,209 @@ def test_a_body_that_carries_a_step_or_a_finding_of_another_repository_is_refuse
     assert other.code == "WORKSPACE_MISMATCH", (
         "T51: the body of repo-b reports " + repr(other)
     )
+
+
+def test_the_body_projects_the_four_sections_from_the_goal_and_the_sealed_plan(run, tmp_path):
+    """atelier pr body T330: the body projects its four sections in order from the goal and the sealed plan"""
+    document = ledger_of_steps(
+        ("seal the plan in a staging path", "SC-1", "plan-staging"),
+        ("print the run state beside every write", "SC-2", "run-state"),
+        approach="the plan seals one step at a time",
+        decisions=(
+            "the plan keeps the closed step grammar",
+            "the body reads only sealed text",
+        ),
+        observations=(
+            "the plan reaches the run by the sealed staging path",
+            "every write prints the state it keeps",
+            "one repair surface answers both blocked rounds",
+        ),
+    )
+    text = body_of(open_run(document, str(tmp_path / "four-sections")), "T330")
+    assert re.findall(r"^## .*$", text, re.M) == [
+        "## What this change does",
+        "## Goal",
+        "## Decisions taken",
+        "## Checks",
+    ], "T330: the sections are " + repr(re.findall(r"^## .*$", text, re.M))
+    change = section_of(text, "What this change does")
+    assert [line for line in change.split("\n") if line.strip()] == [
+        "## What this change does",
+        "the plan seals one step at a time",
+        "- seal the plan in a staging path",
+        "- print the run state beside every write",
+    ], "T330: the change section is " + repr(change)
+    for token in ("step 1", "covers", "SC-1", "SC-2", "D1", "D2", "argv", "receipt", "revision"):
+        assert token not in change, "T330: the change section carries " + repr(token)
+    goal = section_of(text, "Goal")
+    assert [line for line in goal.split("\n") if line.strip()] == [
+        "## Goal",
+        "the pull request body names the criteria the change covers",
+        "- the plan reaches the run by the sealed staging path",
+        "- every write prints the state it keeps",
+    ], "T330: the goal section is " + repr(goal)
+    assert "one repair surface answers both blocked rounds" not in goal, (
+        "T330: the goal section names an uncovered criterion: " + repr(goal)
+    )
+    decisions = section_of(text, "Decisions taken")
+    assert [line for line in decisions.split("\n") if line.strip()] == [
+        "## Decisions taken",
+        "- the plan keeps the closed step grammar",
+        "- the body reads only sealed text",
+    ], "T330: the decisions section is " + repr(decisions)
+    assert "D1" not in decisions and "D2" not in decisions, (
+        "T330: the decisions section carries a decision id: " + repr(decisions)
+    )
+    checks = section_of(text, "Checks")
+    assert [line for line in checks.split("\n") if line.strip()] == [
+        "## Checks",
+        "- python3 -m pytest tests/atelier/test\\_pr\\_body.py -q \u2014 advanced",
+    ], "T330: the checks section is " + repr(checks)
+
+
+def test_a_plan_without_decisions_and_without_the_chosen_approach_still_renders(run, tmp_path):
+    """atelier pr body T331: a plan without decision lines renders no Decisions taken section and one without the chosen approach renders the step rows alone"""
+    without_approach = ledger_of_steps(
+        ("seal the plan in a staging path", "SC-1", "plan-staging"),
+        decisions=("the plan takes one decision",),
+    )
+    text = body_of(open_run(without_approach, str(tmp_path / "no-approach")), "T331")
+    change = section_of(text, "What this change does")
+    assert [line for line in change.split("\n") if line.strip()] == [
+        "## What this change does",
+        "- seal the plan in a staging path",
+    ], "T331: the change section is " + repr(change)
+    assert "## Decisions taken" in text, "T331: the decisions section left the body: " + repr(text)
+    without_decisions = ledger_of_steps(
+        ("seal the plan in a staging path", "SC-1", "plan-staging"),
+        approach="the plan seals one step at a time",
+        decisions=(),
+    )
+    text = body_of(open_run(without_decisions, str(tmp_path / "no-decisions")), "T331")
+    assert "## Decisions taken" not in text, (
+        "T331: a plan with no decision line renders the section: " + repr(text)
+    )
+    assert "- seal the plan in a staging path" in text, (
+        "T331: the body of the plan without decisions carries no step: " + repr(text)
+    )
+
+
+def test_a_forbidden_shape_in_the_goal_or_the_plan_sentences_is_refused_never_cut(run, tmp_path):
+    """atelier pr body T332: a forbidden shape in the goal or plan sentences is refused with TOOL_REFUSED"""
+    cases = (
+        (
+            "decision",
+            ledger_of_steps(
+                ("seal the plan in a staging path", "SC-1", "plan-staging"),
+                decisions=("keep the argv: python3 field of the check",),
+            ),
+        ),
+        (
+            "approach",
+            ledger_of_steps(
+                ("seal the plan in a staging path", "SC-1", "plan-staging"),
+                approach="keep the revision: 4 counter of the document",
+            ),
+        ),
+        (
+            "criterion",
+            ledger_of_steps(
+                ("seal the plan in a staging path", "SC-1", "plan-staging"),
+                observations=("the check counts the receipt 3 rows of the run",),
+            ),
+        ),
+    )
+    for label, document in cases:
+        run_dir = open_run(document, str(tmp_path / ("forbidden-" + label)))
+        status, output, error = call(run, run_dir, "pr-body")
+        assert status == 2, (
+            "T332: the forbidden " + label + " sentence exited " + str(status) + ": " + repr(output)
+        )
+        assert code_of(output) == "TOOL_REFUSED", (
+            "T332: the forbidden " + label + " sentence reports " + repr(output)
+        )
+        assert not os.path.exists(os.path.join(run_dir, "pr-body.md")), (
+            "T332: the forbidden " + label + " sentence wrote a bodyFile"
+        )
+    goal = ledger_of_steps(
+        ("seal the plan in a staging path", "SC-1", "plan-staging"),
+        observations=("the check counts the rows of the run",),
+    )
+    goal["goalText"] = goal["goalText"].replace(
+        "Goal: the pull request body names the criteria the change covers",
+        "Goal: the receipt 3 row of the run",
+    )
+    resealed(goal)
+    run_dir = open_run(goal, str(tmp_path / "forbidden-goal-line"))
+    status, output, error = call(run, run_dir, "pr-body")
+    assert status == 2, (
+        "T332: the forbidden goal line exited " + str(status) + ": " + repr(output)
+    )
+    assert code_of(output) == "TOOL_REFUSED", (
+        "T332: the forbidden goal line reports " + repr(output)
+    )
+
+
+def test_the_checks_row_names_the_effective_check_of_each_repository_and_the_verify_outcome(run, tmp_path):
+    """atelier pr body T333: the checks row names the effective check of its repository and the verify outcome"""
+    document = pair_ledger(
+        rows=(
+            ("project the verified ledger into a bounded body", "SC-1", "S1", "repo-a"),
+            (
+                "review the whole plan once and repair it inside the same round",
+                "SC-2",
+                "S2",
+                "repo-b",
+            ),
+        ),
+        observations=(
+            "the verified ledger projects into a bounded pull request body",
+            "every section of the body stays inside its byte budget",
+        ),
+    )
+    block = {
+        "areaScope": ["skills/coding/pablo-atelier", "tests/fixtures/pablo-atelier/pr-body"],
+        "forbiddenPaths": [],
+        "checks": {
+            "repo-a": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 30000},
+            "repo-b": {
+                "argv": ["python3", "-c", "print(1)"],
+                "cwd": ".",
+                "timeoutMs": 30000,
+            },
+        },
+        "successCriteria": [
+            {
+                "id": "SC-1",
+                "observation": "the verified ledger projects into a bounded pull request body",
+            },
+            {
+                "id": "SC-2",
+                "observation": "every section of the body stays inside its byte budget",
+            },
+        ],
+    }
+    document["goalText"] = (
+        "# Goal\n\nGoal: each repository names its own check\n\n"
+        "```atelier-goal\n" + json.dumps(block, ensure_ascii=False, indent=2) + "\n```\n"
+    )
+    resealed(document)
+    run_dir = open_run(document, str(tmp_path / "checks"))
+    for name, row in (
+        ("repo-a", "- python3 -V \u2014 advanced"),
+        ("repo-b", "- python3 -c print(1) \u2014 advanced"),
+    ):
+        built = pr_body.build_pr_body(bundle(run_dir, name))
+        assert isinstance(built, pr_body.Pass), "T333: " + name + " was refused: " + repr(built)
+        checks = section_of(built.value.text, "Checks")
+        assert [line for line in checks.split("\n") if line.strip()] == [
+            "## Checks",
+            row,
+        ], "T333: the checks of " + name + " are " + repr(checks)
+        for hidden in ("path-policy", "ticket-check", "step ", "finding"):
+            assert hidden not in checks, (
+                "T333: the checks of " + name + " carry " + repr(hidden)
+            )
 
 
 def test_pr_body_refuses_while_one_repository_of_its_open_pr_operations_carries_no_executed_push(
