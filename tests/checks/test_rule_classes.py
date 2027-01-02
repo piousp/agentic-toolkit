@@ -1,5 +1,6 @@
 """Cases for the rule classes, the class-C review questions and the second opinion."""
 
+import ast
 import re
 
 from support.agent_docs import section
@@ -11,14 +12,15 @@ CHECKS = ROOT / "skills" / "coding" / "pablo-coding-style" / "references" / "che
 STYLE_CHECK = ROOT / "skills" / "coding" / "pablo-coding-style" / "scripts" / "style_check.py"
 CHECK_REPO = ROOT / "scripts" / "check_repo.py"
 MARKER = re.compile(r"\[(ALWAYS|NEVER|WHEN)\]")
-RULE_NAMES = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-CLASSES = tuple(member.value for member in script(STYLE_CHECK).RuleClass)
+RULE_NAMES = script(CHECK_REPO).CATEGORY_RE
+RULE_CLASS = script(STYLE_CHECK).RuleClass
+CLASSES = tuple(member.value for member in RULE_CLASS)
 COLUMNS = ("line", "marker", "rule", "class", "check")
 LIMIT_PREFIX = "; limit: "
 NONE_CHECK = "none"
-CLASS_A = "A"
-CLASS_B = "B"
-CLASS_C = "C"
+CLASS_A = RULE_CLASS.A.value
+CLASS_B = RULE_CLASS.B.value
+CLASS_C = RULE_CLASS.C.value
 RULES_HEADING = "## Rules"
 RULE_CLASSES_HEADING = "## Rule classes"
 QUESTIONS_HEADING = "## Class C review questions"
@@ -404,3 +406,49 @@ def test_the_rule_table_classifies_every_marked_bullet_and_the_class_c_questions
         assert rule_class_problems(mutant_skill, mutant_checks), (
             "T543: the check stays green with " + label
         )
+
+
+def test_the_rule_classes_case_binds_its_constants_to_the_published_sources() -> None:
+    """checks rule classes structure T544: the rule classes case takes its kebab-case predicate and its class values from the published sources"""
+    tree = ast.parse(
+        (ROOT / "tests" / "checks" / "test_rule_classes.py").read_text(encoding="utf-8")
+    )
+    bindings = {
+        target.id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    category = script(CHECK_REPO).CATEGORY_RE
+    rule_class = script(STYLE_CHECK).RuleClass
+    compiled = [
+        node.args[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "compile"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "re"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == category.pattern
+    ]
+    assert not compiled, (
+        "T544: the case compiles the published kebab-case pattern " + repr(category.pattern)
+    )
+    literals = sorted(
+        name
+        for name, value in bindings.items()
+        if isinstance(value, ast.Constant) and value.value in {member.value for member in rule_class}
+    )
+    assert not literals, (
+        "T544: the case redeclares the rule class values in " + repr(literals)
+    )
+    assert RULE_NAMES is category, (
+        "T544: RULE_NAMES is not the published CATEGORY_RE of scripts/check_repo.py"
+    )
+    expected = (rule_class.A.value, rule_class.B.value, rule_class.C.value)
+    assert (CLASS_A, CLASS_B, CLASS_C) == expected, (
+        "T544: the class constants read " + repr((CLASS_A, CLASS_B, CLASS_C)) + " instead of " + repr(expected)
+    )
