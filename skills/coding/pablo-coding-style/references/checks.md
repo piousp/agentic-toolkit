@@ -55,3 +55,16 @@ invocation names none. It returns the findings of its language, each one of the 
 
 An adapter imports the Python standard library only and shells out to no language toolchain: it
 reads the files it is given and measures them in Python.
+
+## Rules
+
+The rules this skill publishes, their class and their limit. A class-A finding crosses its
+threshold and blocks the check; a class-B finding is a signal with a null threshold and never
+blocks.
+
+| Rule | Class | Limit |
+|---|---|---|
+| `style.cyclomatic` | `A` | cyclomatic complexity over 20 |
+| `style.nesting` | `A` | control structure nesting over 4 |
+| `style.function-length` | `A` | more than 50 source lines, blank and comment lines included |
+| `style.cognitive` | `B` | none; recorded as a signal with a null threshold |

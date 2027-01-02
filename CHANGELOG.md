@@ -11,6 +11,7 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 ### Added
 
 - `skills/coding/pablo-coding-style/scripts/style_check.py`, `tests/checks/test_style_check_contract.py`: the style check command takes `check --base REF [--config FILE] [--json]`, prints one `agentic-checks/evidence/v1` document and no other byte under `--json`, prints one human line and the same exit code without it, and T514 pins the clean-tree document and both output modes.
+- `skills/coding/pablo-coding-style/scripts/style_adapter_python.py`, `skills/coding/pablo-coding-style/references/checks.md`, `tests/checks/test_style_adapter_python.py`: the native Python adapter reads the changed functions of the range with the standard library `ast` only, emits class-A findings for cyclomatic complexity over 20, nesting depth over 4 and function length over 50 source lines and one class-B `style.cognitive` signal per changed function with a null threshold, publishes the four rules with their class and limit, and T528 to T540 pin both boundaries of the three blocking rules, the cognitive signal, the class-B exit code, the untouched over-threshold function, the constants and the four published rules.
 
 ### Changed
 
@@ -21,6 +22,8 @@ Notable changes, newest first, one block per date. There are no releases: artifa
 - `skills/coding/pablo-coding-style/scripts/style_check.py`, `tests/checks/test_style_check_contract.py`: an unresolvable base, a config file that is not a JSON object, an unknown subcommand, a listed file that is not UTF-8 text and an adapter finding outside the closed keys or the `style.` namespace exit 2 with empty stdout and the offending path on stderr, and T517 pins the refusals.
 - `skills/coding/pablo-coding-style/scripts/style_check.py`, `tests/checks/test_style_check_contract.py`: the changed range is read through one range diff step, the repository under check becomes the root parameter of a run step the entry point feeds with the working directory, the rule class becomes a closed type carrying its blocking case, the emission and adapter signatures name the declared record shapes, and T521 pins the four structures.
 - `tests/checks/test_check_comment_policy.py`: the two cases that pin the script count of `scripts/check_comment_policy.py` name the seventeenth script the style check adds.
+- `tests/checks/test_check_comment_policy.py`: the two cases that pin the repository script count name the eighteenth script the Python adapter adds.
+- `tests/checks/test_style_check_contract.py`: T515 tests the null-adapter files row with a Java change and T519 expects the Python adapter in its row now that `style_adapter_python.py` exists.
 
 ### Removed
 
