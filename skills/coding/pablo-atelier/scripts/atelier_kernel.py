@@ -1546,6 +1546,17 @@ def _crosses_forbidden(path: str, forbidden_paths: Tuple[str, ...]) -> bool:
     )
 
 
+def _goal_path_refusal(
+    path: str, area_scope: Tuple[str, ...], forbidden_paths: Tuple[str, ...]
+) -> Optional[str]:
+    """Return the reason the goal refuses a path, or None when the goal admits it."""
+    if not _is_contained(path, area_scope):
+        return "pathOutsideGoal"
+    if _crosses_forbidden(path, forbidden_paths):
+        return "pathForbidden"
+    return None
+
+
 def _same_check(left: TicketCheck, right: TicketCheck) -> bool:
     """Return whether two checks run the same command from the same root with the same limit."""
     return left.argv == right.argv and left.cwd == right.cwd and left.timeoutMs == right.timeoutMs
@@ -1559,12 +1570,14 @@ def contain_step(
     goal_check: TicketCheck,
 ) -> ContainmentResult:
     """Return whether a step's paths stay in the goal area and its check is the goal one."""
-    outside = tuple(path for path in step_paths if not _is_contained(path, area_scope))
-    if outside:
-        return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "pathOutsideGoal", outside)
-    forbidden = tuple(path for path in step_paths if _crosses_forbidden(path, forbidden_paths))
-    if forbidden:
-        return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "pathForbidden", forbidden)
+    for reason in ("pathOutsideGoal", "pathForbidden"):
+        refused = tuple(
+            path
+            for path in step_paths
+            if _goal_path_refusal(path, area_scope, forbidden_paths) == reason
+        )
+        if refused:
+            return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", reason, refused)
     if not _same_check(step_check, goal_check):
         return ContainmentResult(False, "TICKET_OUTSIDE_GOAL", "checkMismatch", ())
     return ContainmentResult(True, None, None, ())
@@ -1669,9 +1682,9 @@ def build_planner_dispatch(
         "plan with an agent: worker step that declares the fragments' paths, joins them and deletes",
         "them.",
     ]
-    changelog_admitted = _is_contained(
-        "CHANGELOG.md", goal.areaScope
-    ) and not _crosses_forbidden("CHANGELOG.md", goal.forbiddenPaths)
+    changelog_admitted = (
+        _goal_path_refusal("CHANGELOG.md", goal.areaScope, goal.forbiddenPaths) is None
+    )
     rules: List[str] = []
     if changelog_admitted:
         rules.extend(

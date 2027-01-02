@@ -2219,3 +2219,28 @@ def test_the_planner_dispatch_emits_both_check_pairs_through_one_helper():
     assert stray == ["def _dispatch_check_line(check: TicketCheck) -> str:"], (
         "T526: _dispatch_check_line is spelled outside the helper at " + repr(stray)
     )
+
+
+def test_the_goal_path_admission_rule_has_one_home_and_both_sites_call_it():
+    """atelier kernel T555: the goal path-admission rule has one home and both sites call it"""
+    helper = getattr(kernel, "_goal_path_refusal", None)
+    assert callable(helper), (
+        "T555: the kernel exposes no _goal_path_refusal helper: " + repr(helper)
+    )
+    for label, site in (
+        ("contain_step", kernel.contain_step),
+        ("build_planner_dispatch", kernel.build_planner_dispatch),
+    ):
+        site_source = inspect.getsource(site)
+        assert "_goal_path_refusal(" in site_source, (
+            "T555: " + label + " does not call the helper: " + repr(site_source)
+        )
+        for primitive in ("_is_contained(", "_crosses_forbidden("):
+            assert primitive not in site_source, (
+                "T555: " + label + " still spells " + primitive + ": " + repr(site_source)
+            )
+    helper_source = inspect.getsource(helper)
+    for primitive in ("_is_contained(", "_crosses_forbidden("):
+        assert primitive in helper_source, (
+            "T555: the helper does not spell " + primitive + ": " + repr(helper_source)
+        )
