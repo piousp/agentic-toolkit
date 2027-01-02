@@ -2123,3 +2123,40 @@ def test_the_sequence_publishes_the_decisions_row_with_the_same_identifier():
     for label, mutated in mutants:
         assert mutated != text, "T6: the mutant " + label + " changes nothing"
         assert decisions_row_problems(mutated), "T6: the check stays green with " + label
+
+
+def test_the_planner_dispatch_names_the_final_check_pair_when_the_goal_declares_it(run, tmp_path):
+    """atelier goal T518: the planner dispatch names the final check pair when the goal declares it"""
+    base = str(tmp_path)
+    block = {
+        "areaScope": ["src"],
+        "forbiddenPaths": [],
+        "check": {"argv": ["python3", "-V"], "cwd": ".", "timeoutMs": 1000},
+        "finalCheck": {"argv": ["python3", "-m", "pytest", "tests/final", "-q"], "cwd": ".", "timeoutMs": 2000},
+        "finalChecks": {
+            "repo-a": {"argv": ["python3", "-m", "pytest", "tests/a", "-q"], "cwd": ".", "timeoutMs": 3000}
+        },
+        "successCriteria": [{"id": "SC-1", "observation": "one final check per repository"}],
+    }
+    goal_path = os.path.join(base, "goal.md")
+    with open(goal_path, "w", encoding="utf-8") as handle:
+        handle.write(
+            "# Goal: one final check per repository\n"
+            "\n"
+            "The dispatch of a goal names the final checks the goal declares.\n"
+            "\n"
+            "```atelier-goal\n" + json.dumps(block, indent=2) + "\n```\n"
+        )
+    result = run(
+        [sys.executable, str(GOAL), "plan-dispatch", "--goal", goal_path],
+        cwd=base,
+        env=GOAL_ENVIRONMENT,
+    )
+    assert result.code == 0, "T518: plan-dispatch exited " + str(result.code) + ": " + str(result)
+    lines = json.loads(result.out)["task"].split("\n")
+    assert "finalCheck: python3 -m pytest tests/final -q (cwd ., timeoutMs 2000)" in lines, (
+        "T518: the task drops the universal final check: " + repr(lines)
+    )
+    assert "finalChecks: repo-a python3 -m pytest tests/a -q (cwd ., timeoutMs 3000)" in lines, (
+        "T518: the task drops the final check of repo-a: " + repr(lines)
+    )

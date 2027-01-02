@@ -2495,7 +2495,7 @@ def test_the_atelier_master_receives_the_ticket_text_and_derives_the_goal_docume
 
 GOAL_SECTION = "### 1. Preconditions"
 GOAL_BLOCK_SENTENCE = (
-    "closed to `areaScope`, `forbiddenPaths`, `check`, `checks` and `successCriteria`"
+    "closed to `areaScope`, `forbiddenPaths`, `check`, `checks`, `finalCheck`, `finalChecks` and `successCriteria`"
 )
 GOAL_EFFECTIVE_CHECK_RULE = "each declared repository resolves one effective check"
 GOAL_MISSING_CHECK_RULE = "is `GOAL_INVALID` naming the repository"
@@ -2512,7 +2512,7 @@ GOAL_DOCUMENT_RULE = (
 GOAL_ROWS_AUTHORITY_RULE = "The rows of the block are the authority over the prose"
 GOAL_KEYS_ORDER_RULE = (
     "The rows of the block are the authority over the prose, the block is closed to those "
-    "five keys in that order, and no tracker, ticket format or `docs/` guide is required "
+    "seven keys in that order, and no tracker, ticket format or `docs/` guide is required "
     "or read."
 )
 NO_TRACKER_READ_RULE = "no tracker, ticket format or `docs/` guide is required or read"
@@ -2565,7 +2565,8 @@ def test_the_sequence_publishes_the_closed_goal_block_with_its_checks_map():
         (
             "the checks key leaves the closed block",
             text.replace(
-                "`check`, `checks` and `successCriteria`", "`check` and `successCriteria`"
+                "`check`, `checks`, `finalCheck`, `finalChecks` and `successCriteria`",
+                "`check` and `successCriteria`",
             ),
         ),
         (

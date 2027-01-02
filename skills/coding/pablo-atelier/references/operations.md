@@ -29,7 +29,7 @@ Which label settles an operation is the decision seat's: read [decision-seat.md]
   else.
 - **push**, from `verified`: in the repository its `repo` names, current branch and head equal the registered ones, clean tree, final check green, the approved
   remote, the refspec `<runBranch>:<runBranch>` and a dry run proving the update is not forced. It pushes that one refspec, never forced.
-- **open-pr**, from `verified` with the push of the repository its `repo` names registered: the remote branch equals the registered local head, clean tree, green check, a readable non-empty
+- **open-pr**, from `verified` with the push of the repository its `repo` names registered: the remote branch equals the registered local head, clean tree, green final check, a readable non-empty
   approved body at the `bodyFile` the sealed operation names inside the run directory whose bytes are the projection of the verified ledger, no base other than
   the registered one, and no pull request yet for that branch. The `bodyFile` is composed inside the run directory: never a file of the run store, never a path
   under one and never a path under `review/`. A body check fails with the code of that verification: `WORKSPACE_MISMATCH` for bytes that are not the projection,
@@ -41,7 +41,7 @@ Which label settles an operation is the decision seat's: read [decision-seat.md]
   updates base and head, invalidates the review, returns the run to `guarded` and keeps the repair count.
 - **global-install**, from `initialized` and before the baseline, at the level of the run: it carries no `repo` and runs both vectors from the run directory, an
   exact argument vector with a pinned version, no shell, no version range, no lifecycle script and no removal, plus the verify vector, the package absent from
-  the global tree, and every declared repository on its registered branch and head. Both vectors run under the timeout the sealed goal check carries, the
+  the global tree, and every declared repository on its registered branch and head. Both vectors run under the timeout the sealed goal's step check carries, the
   universal check when it declares one and otherwise the check of the first declared repository, and a vector the runner stops at that limit is `CHECK_TIMEOUT`
   naming the vector and the limit. It runs that vector once and then the baseline.
 - **a global uninstall** is not an operation of this contract. An operation whose kind or whose argument vector names a removal is refused with `TOOL_REFUSED`

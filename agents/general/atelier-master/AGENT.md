@@ -143,7 +143,9 @@ invocation and resume at the state it records.
    `M init --repo DIR [--repo DIR ...] --request FILE --plan <the returned path> --goal FILE`,
    repeating `--repo DIR` once per declared repository.
 4. **Coverage and baseline.** Run `M coverage-decide`, then `M baseline`: the baseline runs the
-   approved check in every declared repository, and a red baseline in any repository stops the run.
+   effective final check in every declared repository, the goal's `finalCheck` or `finalChecks`
+   check for that repository falling back to its effective step check, and a red baseline in any
+   repository stops the run.
 5. **Plan questions.** Run `M plan-decide` for the single batch the manifest declares, and close it
    before any step opens.
 6. **Implementation.** Every ready disjoint step of one attempt is dispatched in one turn with one
@@ -153,10 +155,10 @@ invocation and resume at the state it records.
 7. **Guard and commit.** Run `M step-close [--step N]`: it seals the report of every step the open
    attempt holds, measures the guard over the attempt and commits each repository its sealed steps
    name in one invocation, printing `{"receipts": [...]}`; the guard measures each repository
-   against the union of the paths its sealed steps declare there and runs the approved check per
-   repository, the commit lands one repository per invocation on its registered branch with its own
-   receipt, a step counts as committed only when every repository its paths name carries one, and a
-   red guard stands before any commit. `implement-record`, `guard` and `commit` are the
+   against the union of the paths its sealed steps declare there and runs the effective step check
+   per repository, the commit lands one repository per invocation on its registered branch with its
+   own receipt, a step counts as committed only when every repository its paths name carries one,
+   and a red guard stands before any commit. `implement-record`, `guard` and `commit` are the
    half-steps the close folds: they are no longer commands and an invocation of any of them exits
    `2` mutating nothing.
 8. **Refactor stage and review.** Take the refactor stage once between the last commit and the
@@ -175,14 +177,16 @@ invocation and resume at the state it records.
    a blocked second pass takes the direct fix through `M repair-start`, its manifest written at the
    sealed `<run-dir>/staging/fix/manifest.json>`.
 10. **Verify.** Run `M verify`: it repeats the containment over the committed range of every declared
-    repository and the objective verification, running the approved check in each repository root.
+    repository and the objective verification, running the effective final check in each repository
+    root.
 11. **Publication and close.** Each operation names the repository it acts on in `repo`, and
-    `global-install` runs at the level of the run from the run directory. A run whose manifest
-    declares publication operations runs the approved `push` of each repository, then `M pr-body`,
-    which writes one body per approved `open-pr` operation into that repository's `bodyFile` and
-    prints `{"bodies": [...]}` with one row per `open-pr` operation of the sealed request, then the
-    approved `open-pr` of each repository, and closes `completed` when every pull request is
-    recorded. A run whose manifest declares no publication closes with `M complete` from
+    `global-install` runs at the level of the run from the run directory. The guard of `push`,
+    `open-pr` and `rebase` runs the effective final check of the repository its `repo` names. A run
+    whose manifest declares publication operations runs the approved `push` of each repository, then
+    `M pr-body`, which writes one body per approved `open-pr` operation into that repository's
+    `bodyFile` and prints `{"bodies": [...]}` with one row per `open-pr` operation of the sealed
+    request, then the approved `open-pr` of each repository, and closes `completed` when every pull
+    request is recorded. A run whose manifest declares no publication closes with `M complete` from
     `verified`. Nothing further: the merge waits for a person.
 
 This section is the orchestration summary, not the contract. The contract, the staged paths and the

@@ -18,6 +18,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import (
     Any,
+    Callable,
     Dict,
     Generic,
     List,
@@ -129,7 +130,15 @@ APPROVED_PLAN_KEYS: Tuple[str, ...] = ("sha256", "goalSha256")
 STEP_KEYS: Tuple[str, ...] = ("repo", "allowedPaths", "contextPaths")
 TICKET_KEYS: Tuple[str, ...] = ("allowedPaths", "contextPaths", "check")
 WORKSPACE_KEYS: Tuple[str, ...] = ("repo", "branch", "baseCommit")
-GOAL_KEYS: Tuple[str, ...] = ("areaScope", "forbiddenPaths", "check", "checks", "successCriteria")
+GOAL_KEYS: Tuple[str, ...] = (
+    "areaScope",
+    "forbiddenPaths",
+    "check",
+    "checks",
+    "finalCheck",
+    "finalChecks",
+    "successCriteria",
+)
 GOAL_CRITERION_KEYS: Tuple[str, ...] = ("id", "observation")
 CERTIFICATE_STATEMENT_TYPE: str = "https://in-toto.io/Statement/v1"
 CERTIFICATE_PREDICATE_TYPE: str = "pablo-tdd-certificate/v1"
@@ -490,6 +499,7 @@ class GoalProjection:
     forbiddenPaths: Tuple[str, ...]
     checks: GoalChecks
     successCriteria: Tuple[GoalSuccessCriterion, ...]
+    finalChecks: GoalChecks
 
 
 def _goal_fences(raw: str) -> Optional[Tuple[Tuple[Tuple[str, str], ...], str]]:
@@ -572,27 +582,31 @@ def _read_goal_criteria(value: Any, details: List[str]) -> Tuple[GoalSuccessCrit
     return tuple(criteria)
 
 
-def _read_goal_checks(block: Mapping[str, Any], details: List[str]) -> GoalChecks:
-    """Return the checks a goal declares: the universal one and one row per repository it names."""
-    defects = len(details)
+def _read_goal_checks(
+    block: Mapping[str, Any],
+    details: List[str],
+    universal_key: str = "check",
+    rows_key: str = "checks",
+) -> GoalChecks:
+    """Return the checks a goal declares under one key pair: the universal one and one row per repository."""
     universal = None
-    if "check" in block:
-        universal = _read_check(block.get("check"), "the goal.check", details)
+    if universal_key in block:
+        universal = _read_check(block.get(universal_key), "the goal." + universal_key, details)
     rows: List[Tuple[str, TicketCheck]] = []
-    if "checks" in block:
-        declared = block.get("checks")
+    if rows_key in block:
+        declared = block.get(rows_key)
         if not _is_record(declared):
-            details.append("the goal.checks must be a JSON object")
+            details.append("the goal." + rows_key + " must be a JSON object")
         else:
             for name, row in declared.items():
                 if not is_safe_repository_path(name) or "/" in name:
-                    details.append("the goal.checks key must be a repository name, got " + name)
+                    details.append(
+                        "the goal." + rows_key + " key must be a repository name, got " + name
+                    )
                     continue
-                check = _read_check(row, "the goal.checks[" + name + "]", details)
+                check = _read_check(row, "the goal." + rows_key + "[" + name + "]", details)
                 if check is not None:
                     rows.append((name, check))
-    if universal is None and not rows and len(details) == defects:
-        details.append("the goal declares neither check nor checks")
     return GoalChecks(universal, tuple(rows))
 
 
@@ -606,11 +620,15 @@ def parse_goal(raw: str) -> Pass[GoalProjection] | Failure:
         details.append("the atelier-goal block carries the unknown field: " + key)
     area_scope = _read_paths(block, "areaScope", "the goal", details, allow_empty=False)
     forbidden_paths = _read_paths(block, "forbiddenPaths", "the goal", details, allow_empty=True)
+    check_defects = len(details)
     checks = _read_goal_checks(block, details)
+    if checks.universal is None and not checks.rows and len(details) == check_defects:
+        details.append("the goal declares neither check nor checks")
+    final_checks = _read_goal_checks(block, details, "finalCheck", "finalChecks")
     criteria = _read_goal_criteria(block.get("successCriteria"), details)
     if details:
         return Failure("GOAL_INVALID", "; ".join(details))
-    return Pass(GoalProjection(area_scope, forbidden_paths, checks, criteria))
+    return Pass(GoalProjection(area_scope, forbidden_paths, checks, criteria, final_checks))
 
 
 def goal_check(goal: GoalProjection, repository: str) -> Union[Pass[TicketCheck], Failure]:
@@ -621,17 +639,43 @@ def goal_check(goal: GoalProjection, repository: str) -> Union[Pass[TicketCheck]
     return Pass(check)
 
 
-def declared_checks(
-    goal: GoalProjection, declared: Sequence[str]
+def goal_final_check(
+    goal: GoalProjection, repository: str
+) -> Union[Pass[TicketCheck], Failure]:
+    """Return the final check of one repository, which falls back to its effective step check."""
+    check = goal.finalChecks.of(repository)
+    if check is not None:
+        return Pass(check)
+    return goal_check(goal, repository)
+
+
+def _declared_check_rows(
+    goal: GoalProjection,
+    declared: Sequence[str],
+    resolve: Callable[[GoalProjection, str], Union[Pass[TicketCheck], Failure]],
 ) -> Union[Pass[Tuple[Tuple[str, TicketCheck], ...]], Failure]:
-    """Return the effective check of every declared repository, or the rejection of the one without one."""
+    """Return the check every declared repository resolves to, or the rejection of the one without one."""
     rows: List[Tuple[str, TicketCheck]] = []
     for repository in declared:
-        resolved = goal_check(goal, repository)
+        resolved = resolve(goal, repository)
         if isinstance(resolved, Failure):
             return resolved
         rows.append((repository, resolved.value))
     return Pass(tuple(rows))
+
+
+def declared_checks(
+    goal: GoalProjection, declared: Sequence[str]
+) -> Union[Pass[Tuple[Tuple[str, TicketCheck], ...]], Failure]:
+    """Return the effective check of every declared repository, or the rejection of the one without one."""
+    return _declared_check_rows(goal, declared, goal_check)
+
+
+def declared_final_checks(
+    goal: GoalProjection, declared: Sequence[str]
+) -> Union[Pass[Tuple[Tuple[str, TicketCheck], ...]], Failure]:
+    """Return the final check of every declared repository, falling back to its effective step check."""
+    return _declared_check_rows(goal, declared, goal_final_check)
 
 
 PLAN_STEPS_BLOCK_INFO: str = "atelier-steps"
@@ -1456,6 +1500,24 @@ def _dispatch_check_line(check: TicketCheck) -> str:
     )
 
 
+def _dispatch_check_lines(
+    checks: GoalChecks, universal_key: str, rows_key: str
+) -> Tuple[str, ...]:
+    """Return the dispatch lines of one check pair: its universal check and its rows."""
+    lines: List[str] = []
+    if checks.universal is not None:
+        lines.append(universal_key + ": " + _dispatch_check_line(checks.universal))
+    if checks.rows:
+        lines.append(
+            rows_key
+            + ": "
+            + "; ".join(
+                name + " " + _dispatch_check_line(check) for name, check in checks.rows
+            )
+        )
+    return tuple(lines)
+
+
 def build_planner_dispatch(
     goal_text: str, goal: GoalProjection, validate_command: str
 ) -> PlannerDispatch:
@@ -1473,16 +1535,8 @@ def build_planner_dispatch(
         "areaScope: " + ", ".join(goal.areaScope),
         "forbiddenPaths: " + (", ".join(goal.forbiddenPaths) or "(none)"),
     ]
-    universal = goal.checks.universal
-    if universal is not None:
-        lines.append("check: " + _dispatch_check_line(universal))
-    if goal.checks.rows:
-        lines.append(
-            "checks: "
-            + "; ".join(
-                name + " " + _dispatch_check_line(check) for name, check in goal.checks.rows
-            )
-        )
+    lines.extend(_dispatch_check_lines(goal.checks, "check", "checks"))
+    lines.extend(_dispatch_check_lines(goal.finalChecks, "finalCheck", "finalChecks"))
     task = "\n".join(
         lines
         + [
@@ -2375,14 +2429,14 @@ class ObjectiveRecheck:
     check: CheckReceipt
 
 
-def recheck_objective(ticket: Ticket, runner: CommandRunner) -> GuardResult[ObjectiveRecheck]:
-    """Return the status of a fresh run of the ticket check, with its receipt.
+def recheck_objective(check: TicketCheck, runner: CommandRunner) -> GuardResult[ObjectiveRecheck]:
+    """Return the status of a fresh run of one check, with its receipt.
 
     The check runs again over the workspace as it is now: the status a caller
     would otherwise have to invent comes with the command and the output that
     produced it, and the previous receipt is never reused.
     """
-    checked = run_check(ticket.check, runner)
+    checked = run_check(check, runner)
     if not checked.ok:
         return GuardResult(False, None, checked.error)
     classified = classify_check(checked.value)
