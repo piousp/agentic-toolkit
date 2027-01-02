@@ -190,3 +190,44 @@ def test_a_malformed_evidence_document_exits_1_one_line_per_violation(run, tmp_p
     assert lines[0].startswith(f"code-review: {path}: "), f"{case}: {result}"
     assert needle in lines[0], f"{case}: {result}"
     assert not (work / "checks.json").exists(), f"{case}: {result}"
+
+
+def with_finding_ids(*identifiers):
+    """An edit of an evidence document text whose findings carry `identifiers`, one finding per id."""
+    def rebase(doc):
+        first = doc["findings"][0]
+        return {**doc, "findings": [{**first, "id": identifier} for identifier in identifiers]}
+    return document_fault(rebase)
+
+
+# case id, the finding ids of each evidence document the flags name, the document the refusal names, and the ids it names.
+FINDING_ID_FAULTS = [
+    ("repeated-id", (("det.F1",), ("det.F1",)), 1, ("det.F1",)),
+    ("malformed-ids", (("F1", "det.F0"),), 0, ("F1", "det.F0")),
+]
+
+
+@pytest.mark.parametrize(
+    ("case", "documents", "refused", "needles"),
+    FINDING_ID_FAULTS,
+    ids=[case for case, _, _, _ in FINDING_ID_FAULTS],
+)
+def test_a_repeated_or_malformed_finding_id_exits_1(run, tmp_path, case, documents, refused, needles):
+    """pablo-code-review checks: a repeated or malformed finding id exits 1 naming the id"""
+    work = collected(run, tmp_path, f"checks-finding-id-{case}")
+    paths = []
+    for index, identifiers in enumerate(documents):
+        path = tmp_path / f"{case}-{index}.json"
+        path.write_text(edited(EVIDENCE, with_finding_ids(*identifiers)), encoding="utf-8")
+        paths.append(path)
+    flags = [argument for evidence in paths for argument in ("--evidence", evidence)]
+    result = code_review(run, "checks", work, *flags)
+
+    assert result.code == 1, f"{case}: {result}"
+    lines = result.err.strip().splitlines()
+    assert len(lines) == len(needles), f"{case}: {result}"
+    for line in lines:
+        assert line.startswith(f"code-review: {paths[refused]}: "), f"{case}: {result}"
+    for needle in needles:
+        assert any(needle in line for line in lines), f"{case}: {result}"
+    assert not (work / "checks.json").exists(), f"{case}: {result}"

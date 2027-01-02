@@ -59,6 +59,7 @@ EVIDENCE_KEYS = ("schema", "tool", "base", "files", "findings")
 FILE_KEYS = ("path", "language", "adapter", "changedLines")
 FINDING_KEYS = ("id", "rule", "class", "path", "line", "value", "threshold", "detail")
 CHECK_CLASSES = ("A", "B", "C")
+FINDING_ID = re.compile(r"det\.F[1-9][0-9]*")
 CHECK_IDS = ("coverage.patch", "duplication.changed", "mutation.diff")
 CHECKS_CONFIG = "checks.config.json"
 SEVERITY_PREFIX = "severity."
@@ -911,6 +912,7 @@ def read_evidence(paths: list[str]) -> tuple[tuple[Evidence, ...], list[str]]:
     """The `agentic-checks/evidence/v1` documents the flags name and one violation per document it refuses."""
     documents: list[Evidence] = []
     problems: list[str] = []
+    taken: set[str] = set()
     for path in paths:
         file = Path(path)
         try:
@@ -922,10 +924,11 @@ def read_evidence(paths: list[str]) -> tuple[tuple[Evidence, ...], list[str]]:
         except (UnicodeDecodeError, ValueError) as error:
             problems.append(f"{file}: not an agentic-checks/evidence/v1 document: {error}")
             continue
-        found = evidence_problems(doc, str(file), set())
+        found = evidence_problems(doc, str(file), taken)
         if found:
             problems += found
             continue
+        taken.update(finding["id"] for finding in doc["findings"])
         documents.append(Evidence(str(file), doc, hashlib.sha256(raw).hexdigest()))
     return tuple(documents), problems
 
@@ -944,14 +947,22 @@ def file_row_problems(row: object, label: str) -> list[str]:
     return closed_key_problems(row, FILE_KEYS, label)
 
 
-def finding_problems(finding: object, label: str) -> list[str]:
-    """The violations of one finding of an evidence document: its closed eight keys and their scalar types."""
+def finding_problems(finding: object, label: str, seen: set[str]) -> list[str]:
+    """The violations of one finding of an evidence document: its closed eight keys, its scalar types and its id."""
     if not isinstance(finding, dict):
         return [f"{label}: must be a JSON object"]
     problems = closed_key_problems(finding, FINDING_KEYS, label)
     for key in ("id", "rule", "path", "detail"):
         if key in finding and not isinstance(finding[key], str):
             problems.append(f"{label}: {key}: must be a string")
+    identifier = finding.get("id")
+    if isinstance(identifier, str):
+        if not FINDING_ID.fullmatch(identifier):
+            problems.append(f'{label}: id "{identifier}" must be det.F<n>')
+        elif identifier in seen:
+            problems.append(f"{label}: duplicate id {identifier}")
+        else:
+            seen.add(identifier)
     if "class" in finding and finding["class"] not in CHECK_CLASSES:
         problems.append(f"{label}: class: must be one of {', '.join(CHECK_CLASSES)}")
     if "line" in finding and not is_whole(finding["line"]):
@@ -972,14 +983,16 @@ def evidence_problems(doc: object, label: str, taken: set[str]) -> list[str]:
     for key in ("tool", "base"):
         if key in doc and not isinstance(doc[key], str):
             problems.append(f"{label}: {key}: must be a string")
-    for name, row_problems in (("files", file_row_problems), ("findings", finding_problems)):
+    seen = set(taken)
+    for name in ("files", "findings"):
         if name not in doc:
             continue
         if not isinstance(doc[name], list):
             problems.append(f"{label}: {name}: must be a list")
             continue
         for index, row in enumerate(doc[name]):
-            problems += row_problems(row, f"{label}: {name}[{index}]")
+            where = f"{label}: {name}[{index}]"
+            problems += file_row_problems(row, where) if name == "files" else finding_problems(row, where, seen)
     return sorted(problems)
 
 
